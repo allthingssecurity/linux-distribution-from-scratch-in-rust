@@ -52,6 +52,12 @@ Chapter 6
   hotplug     devd links the new disk by its label; mount it, read a file
   cable       the network card is there, but down
 END
+    cat <<'END'
+Chapter 7
+  link        net -v up eth0: one message to the kernel, one answer
+  address     no address: unreachable; an address, and the Mac answers; twice: EEXIST
+  route       the default route, added through 10.0.2.2
+END
 }
 
 if [ $# -eq 0 ]; then
@@ -156,6 +162,7 @@ make_root() {
     cp $GUEST/sh build/root/bin/sh
     cp $GUEST/devd build/root/sbin/devd
     mkdir -p build/root/mnt
+    cp $GUEST/net build/root/sbin/net
 }
 
 # The start list for this boot: one line per argument.
@@ -170,6 +177,22 @@ make_data_disk() {
 }
 # The disk, plugged in from the start (with "$@" of machine).
 DATA_DISK=(-drive if=none,id=data,file=build/data.img,format=raw -device virtio-blk-pci,drive=data,id=disk1)
+
+# The web server on this computer (host/src/bin/serve.rs), for the demos
+# that talk to it: the machine reaches it as 10.0.2.2:8070. Its log goes
+# to build/serve.log.
+PORT=8070
+start_server() {
+    serve demos/www $PORT > build/serve.log 2>&1 &
+    SERVER=$!
+    trap 'kill $SERVER 2>/dev/null' EXIT
+    sleep 0.2
+    if ! kill -0 $SERVER 2>/dev/null; then
+        cat build/serve.log
+        echo "The demo needs port $PORT on this computer; is something else using it?"
+        exit 1
+    fi
+}
 
 # ---- Starting the machine ----
 # The QEMU command line, in the array QEMU, for the kernel command line $1.
