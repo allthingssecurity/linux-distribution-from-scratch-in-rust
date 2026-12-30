@@ -5,4 +5,4 @@
 devd --coldplug
 devd &
 net dhcp eth0
-respawn sh
+respawn getty

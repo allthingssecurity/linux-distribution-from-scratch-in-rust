@@ -11,8 +11,23 @@ use std::time::Duration;
 
 /// The names of the tools, in the order `ghar` lists them.
 pub const NAMES: &[&str] = &[
-    "cat", "dmesg", "echo", "grep", "hostname", "kill", "ls", "mkdir", "mount", "poweroff", "ps", "reboot",
-    "rm", "sleep", "umount",
+    "cat",
+    "dmesg",
+    "echo",
+    "grep",
+    "hostname",
+    "kill",
+    "ls",
+    "mkdir",
+    "mount",
+    "poweroff",
+    "ps",
+    "reboot",
+    "rm",
+    "sleep",
+    "umount",
+    "id",
+    "sha512sum",
 ];
 
 /// Run the tool called `name` with the words `args`. None if there is no
@@ -34,6 +49,8 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
         "rm" => rm(args),
         "sleep" => sleep_tool(args),
         "umount" => umount_tool(args),
+        "id" => id(),
+        "sha512sum" => sha512sum(args),
         _ => return None,
     };
     Some(status)
@@ -479,4 +496,36 @@ pub fn dmesg() -> i32 {
         }
     }
     0
+}
+
+/// id: the user and group this process runs as, from /proc/self/status.
+pub fn id() -> i32 {
+    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    // "Uid:" and "Gid:" lines hold four numbers each; the first is the real one.
+    let first = |key: &str| -> u32 {
+        let line = status.lines().find(|l| l.starts_with(key)).unwrap_or("");
+        line.split_whitespace().nth(1).and_then(|n| n.parse().ok()).unwrap_or(0)
+    };
+    let (uid, gid) = (first("Uid:"), first("Gid:"));
+    let user = name_of(&names_in("/etc/passwd"), uid);
+    let group = name_of(&names_in("/etc/group"), gid);
+    println!("uid={uid}({user}) gid={gid}({group})");
+    0
+}
+
+/// sha512sum [FILE...]: the SHA-512 of each file, or of the input, in hex.
+pub fn sha512sum(args: &[String]) -> i32 {
+    let mut status = 0;
+    if args.is_empty() {
+        let mut data = Vec::new();
+        let _ = io::stdin().read_to_end(&mut data);
+        println!("{}  -", crate::sha512::hex(&crate::sha512::sha512(&data)));
+    }
+    for name in args {
+        match fs::read(name) {
+            Ok(data) => println!("{}  {name}", crate::sha512::hex(&crate::sha512::sha512(&data))),
+            Err(e) => status = complain("sha512sum", name, &e),
+        }
+    }
+    status
 }

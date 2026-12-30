@@ -39,6 +39,11 @@ mod c {
         pub fn socket(family: c_int, kind: c_int, protocol: c_int) -> c_int;
         pub fn bind(fd: c_int, address: *const c_void, length: u32) -> c_int;
         pub fn setsockopt(fd: c_int, level: c_int, name: c_int, value: *const c_void, length: u32) -> c_int;
+        pub fn setgroups(count: usize, groups: *const u32) -> c_int;
+        pub fn setgid(gid: u32) -> c_int;
+        pub fn setuid(uid: u32) -> c_int;
+        pub fn tcgetattr(fd: c_int, settings: *mut Termios) -> c_int;
+        pub fn tcsetattr(fd: c_int, when: c_int, settings: *const Termios) -> c_int;
     }
 }
 
@@ -348,4 +353,44 @@ pub fn bind_to_device(socket: &impl AsRawFd, name: &str) -> io::Result<()> {
         )
     };
     check(answer).map(|_| ())
+}
+
+// ---- Users ----
+
+/// Become the user `uid` with the group `gid`, for good. The order matters:
+/// the groups and the group id can be changed only while we are still root.
+pub fn become_user(uid: u32, gid: u32) -> io::Result<()> {
+    check(unsafe { c::setgroups(1, &gid) })?;
+    check(unsafe { c::setgid(gid) })?;
+    check(unsafe { c::setuid(uid) })?;
+    Ok(())
+}
+
+/// The terminal's settings: musl's struct termios.
+#[repr(C)]
+#[allow(dead_code)] // the fields we do not read must still be there
+#[derive(Clone, Copy)]
+pub struct Termios {
+    input: u32,
+    output: u32,
+    control: u32,
+    local: u32,
+    line: u8,
+    chars: [u8; 32],
+    input_speed: u32,
+    output_speed: u32,
+}
+
+/// Turn the terminal's echo (showing each key typed) on or off.
+pub fn set_echo(fd: c_int, on: bool) -> io::Result<()> {
+    const ECHO: u32 = 0o10;
+    const TCSANOW: c_int = 0;
+    let mut settings: Termios = unsafe { std::mem::zeroed() };
+    check(unsafe { c::tcgetattr(fd, &mut settings) })?;
+    if on {
+        settings.local |= ECHO;
+    } else {
+        settings.local &= !ECHO;
+    }
+    check(unsafe { c::tcsetattr(fd, TCSANOW, &settings) }).map(|_| ())
 }

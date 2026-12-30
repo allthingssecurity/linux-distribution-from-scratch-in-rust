@@ -64,6 +64,12 @@ Chapter 8
   dns         one question to the name server on the Mac, and its answer
   fetch       HTTP/1.0 GET from the Mac's web server: a file, and a 404
 END
+    cat <<'END'
+Chapter 9
+  hash        SHA-512 and SHA-512-crypt: our mkpass, the published values, OpenSSL
+  sha512sum   the same SHA-512 on the machine and on the Mac
+  login       a wrong password; asha logs in, cannot read /etc/shadow or power off
+END
 }
 
 if [ $# -eq 0 ]; then
@@ -94,6 +100,7 @@ FIRST_WORDS="quiet printk.time=0 printk.console_no_auto_verbose=1 panic=-1"
 WORDS="rdinit=/sbin/init quiet printk.time=0 panic=-1"
 # The names of ghar's tools (as in os/src/tools.rs).
 TOOLS="cat dmesg echo grep hostname kill ls mkdir mount poweroff ps reboot rm sleep umount"
+TOOLS="$TOOLS id sha512sum"
 VM=${GHAR_VM:-ghar} # the Linux VM on a Mac that builds the kernel
 
 # ---- ./run kernel ----
@@ -169,6 +176,11 @@ make_root() {
     cp $GUEST/devd build/root/sbin/devd
     mkdir -p build/root/mnt
     cp $GUEST/net build/root/sbin/net
+    # The users' files: /etc/shadow may be read by root only. asha's home
+    # folder is hers (pack --owner, in machine below).
+    cp $GUEST/getty build/root/sbin/getty
+    chmod 600 build/root/etc/shadow
+    mkdir -p build/root/home/asha
 }
 
 # The start list for this boot: one line per argument.
@@ -198,6 +210,21 @@ start_server() {
         echo "The demo needs port $PORT on this computer; is something else using it?"
         exit 1
     fi
+}
+
+# Put an OpenSSL that knows "passwd -6" first in PATH. (The one that comes
+# with macOS, LibreSSL, does not; Homebrew's does: brew install openssl.)
+find_openssl() {
+    local candidate
+    for candidate in "$(command -v openssl)" "$(brew --prefix openssl 2>/dev/null)/bin/openssl" \
+        /opt/homebrew/opt/openssl/bin/openssl /usr/local/opt/openssl/bin/openssl; do
+        if [ -x "$candidate" ] && "$candidate" passwd -6 -salt a b >/dev/null 2>&1; then
+            PATH="$(dirname "$candidate"):$PATH"
+            return 0
+        fi
+    done
+    say "no OpenSSL here knows passwd -6: brew install openssl, then try again"
+    return 1
 }
 
 # ---- Starting the machine ----
@@ -261,7 +288,7 @@ boot() {
 # Pack build/root into build/root.cpio and boot it with the usual kernel
 # command line; the console script comes on standard input.
 machine() {
-    pack build/root build/root.cpio >/dev/null
+    pack build/root build/root.cpio --owner home/asha:1000:1000 >/dev/null
     boot build/root.cpio "$WORDS" "$@"
 }
 
@@ -292,7 +319,7 @@ if [ "$1" = boot ]; then
     build
     mkdir -p build
     make_root
-    pack build/root build/root.cpio >/dev/null
+    pack build/root build/root.cpio --owner home/asha:1000:1000 >/dev/null
     qemu_line "$WORDS"
     echo "Starting the machine. Ctrl-A then x stops it."
     exec "${QEMU[@]}" -initrd build/root.cpio
