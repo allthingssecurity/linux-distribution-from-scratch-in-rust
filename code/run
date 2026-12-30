@@ -40,6 +40,11 @@ Chapter 4
   cd          cd in a second shell changes only that shell's folder
   ctrl-c      sleep 3, then Ctrl-C (byte 3) while it runs
 END
+    cat <<'END'
+Chapter 5
+  jobs        sleep in the background, cat | cat in front; Ctrl-C ends only cat
+  stop        Ctrl-Z stops sleep; jobs lists it; fg wakes it; Ctrl-C ends it
+END
 }
 
 if [ $# -eq 0 ]; then

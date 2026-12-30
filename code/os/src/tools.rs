@@ -344,6 +344,18 @@ fn stat_fields(pid: u32) -> Option<(String, Vec<String>)> {
     Some((stat[open + 1..close].to_string(), fields))
 }
 
+/// The name of a terminal from its device number (tty_nr in
+/// /proc/PID/stat), found in /sys/dev/char; "?" for none.
+fn terminal_name(number: u32) -> String {
+    if number == 0 {
+        return "?".to_string();
+    }
+    let (major, minor) = ((number >> 8) & 0xfff, (number & 0xff) | ((number >> 12) & 0xfff00));
+    let uevent = fs::read_to_string(format!("/sys/dev/char/{major}:{minor}/uevent")).unwrap_or_default();
+    let name = uevent.lines().find_map(|l| l.strip_prefix("DEVNAME="));
+    name.unwrap_or("?").to_string()
+}
+
 /// ps [-e]: one line for each process, from /proc: its pid, its parent's
 /// pid, its user, its state (R running, S sleeping, Z ended but not
 /// collected) and its command line. Kernel threads (children of process 2)
@@ -355,7 +367,7 @@ pub fn ps(args: &[String]) -> i32 {
         .map(|d| d.map_while(Result::ok).filter_map(|e| e.file_name().to_str()?.parse().ok()).collect())
         .unwrap_or_default();
     pids.sort();
-    println!("  PID  PPID USER  S COMMAND");
+    println!("  PID  PPID  PGID TTY      USER  S COMMAND");
     for pid in pids {
         let Some((name, fields)) = stat_fields(pid) else { continue };
         let (state, ppid) = (&fields[0], &fields[1]);
@@ -373,7 +385,8 @@ pub fn ps(args: &[String]) -> i32 {
             command = format!("[{name}]"); // a kernel thread, or a zombie
         }
         let user = name_of(&users, uid);
-        println!("{pid:>5} {ppid:>5} {user:<5} {state} {command}");
+        let (group, terminal) = (&fields[2], terminal_name(fields[4].parse().unwrap_or(0)));
+        println!("{pid:>5} {ppid:>5} {group:>5} {terminal:<8} {user:<5} {state} {command}");
     }
     0
 }

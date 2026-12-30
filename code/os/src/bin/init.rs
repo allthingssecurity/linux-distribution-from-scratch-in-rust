@@ -5,6 +5,7 @@
 //! it again (SIGINT) when a signal asks it to.
 use ghar::sys::*;
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -44,6 +45,33 @@ fn set_hostname() {
         Ok(()) => log(&format!("HOSTNAME {name}")),
         Err(e) => log(&format!("FAILED to set the host name: {}", error_text(&e))),
     }
+}
+
+/// The console's own terminal device, such as /dev/ttyAMA0. Opening
+/// /dev/console never makes it a controlling terminal, so open the device
+/// behind it.
+fn console_device() -> String {
+    let active = fs::read_to_string("/sys/class/tty/console/active").unwrap_or_default();
+    let name = active.split_whitespace().last().unwrap_or("console");
+    format!("/dev/{name}")
+}
+
+/// Runs in the new process just before its program starts (between fork
+/// and exec). Every program gets an empty signal mask: init blocks signals
+/// for itself, and a child starts with its parent's mask. The program
+/// that init keeps running on the console also gets a session of its own,
+/// with the console's terminal as its controlling terminal.
+fn prepare_child(on_console: bool, console: &str) -> std::io::Result<()> {
+    unblock_all_signals();
+    if on_console {
+        setsid()?;
+        let terminal = fs::OpenOptions::new().read(true).write(true).open(console)?;
+        take_terminal(&terminal)?;
+        for fd in 0..3 {
+            dup2(&terminal, fd)?;
+        }
+    }
+    Ok(())
 }
 
 /// How init runs one line of /etc/start.
@@ -97,6 +125,7 @@ struct Init {
     waiting_for: Option<i32>,
     running: Vec<(i32, Line)>,
     restarts: Vec<Instant>,
+    console: String,
 }
 
 impl Init {
@@ -104,6 +133,11 @@ impl Init {
     fn start(&self, line: &Line) -> Option<i32> {
         let mut command = Command::new(&line.words[0]);
         command.args(&line.words[1..]).env_clear().env("PATH", "/bin:/sbin:/usr/bin").env("HOME", "/root");
+        let on_console = line.how == How::Respawn;
+        let console = self.console.clone();
+        unsafe {
+            command.pre_exec(move || prepare_child(on_console, &console));
+        }
         // Said before the program starts: it may print before init could.
         log(&format!("START {}", line.words.join(" ")));
         match command.spawn() {
@@ -227,7 +261,9 @@ fn main() {
         waiting_for: None,
         running: Vec::new(),
         restarts: Vec::new(),
+        console: console_device(),
     };
+    log(&format!("CONSOLE {}", init.console));
     init.start_more();
     loop {
         let (signal, sender) = wait_signal(&signals);

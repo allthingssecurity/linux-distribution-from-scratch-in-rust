@@ -6,6 +6,7 @@
 //! the same on arm64 and x86-64.
 use std::ffi::{CString, c_char, c_int, c_ulong, c_void};
 use std::io;
+use std::os::fd::AsRawFd;
 
 /// The C functions, declared the way musl declares them.
 mod c {
@@ -28,6 +29,11 @@ mod c {
         pub fn sigprocmask(how: c_int, set: *const SigSet, old: *mut SigSet) -> c_int;
         pub fn sigwaitinfo(set: *const SigSet, info: *mut SigInfo) -> c_int;
         pub fn umount(dir: *const c_char) -> c_int;
+        pub fn signal(signal: c_int, action: usize) -> usize;
+        pub fn setsid() -> c_int;
+        pub fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
+        pub fn tcsetpgrp(fd: c_int, group: c_int) -> c_int;
+        pub fn dup2(from: c_int, to: c_int) -> c_int;
     }
 }
 
@@ -132,6 +138,10 @@ pub const SIGQUIT: c_int = 3;
 pub const SIGKILL: c_int = 9;
 pub const SIGTERM: c_int = 15;
 pub const SIGCHLD: c_int = 17;
+pub const SIGCONT: c_int = 18;
+pub const SIGTSTP: c_int = 20;
+pub const SIGTTIN: c_int = 21;
+pub const SIGTTOU: c_int = 22;
 
 /// The name of a signal number.
 pub fn signal_name(signal: c_int) -> &'static str {
@@ -161,6 +171,8 @@ pub fn kill(pid: i32, signal: c_int) -> io::Result<()> {
 
 /// waitpid(2) options: do not wait if nobody has ended yet.
 pub const WNOHANG: c_int = 1;
+/// Also come back when a child is stopped (Ctrl-Z), not only when it ends.
+pub const WUNTRACED: c_int = 2;
 
 /// Collect a child that has ended: `pid` -1 means any child. Gives the
 /// child's pid and its status word; pid 0 means none has ended yet (WNOHANG).
@@ -174,6 +186,10 @@ pub fn waitpid(pid: i32, options: c_int) -> io::Result<(i32, i32)> {
 /// signal 9 (SIGKILL)".
 pub fn describe_status(status: i32) -> String {
     let signal = status & 0x7f;
+    if status & 0xff == 0x7f {
+        let signal = (status >> 8) & 0xff;
+        return format!("stopped by signal {signal} ({})", signal_name(signal));
+    }
     if signal == 0 {
         format!("exit status {}", (status >> 8) & 0xff)
     } else {
@@ -228,4 +244,46 @@ pub fn wait_signal(signals: &[c_int]) -> (c_int, i32) {
             return (signal, info.sender);
         }
     }
+}
+
+/// Unblock every signal: the mask a newly started program should have.
+pub fn unblock_all_signals() {
+    const SIG_SETMASK: c_int = 2;
+    unsafe { c::sigprocmask(SIG_SETMASK, &signal_set(&[]), std::ptr::null_mut()) };
+}
+
+/// Let the kernel ignore this signal for us (SIG_IGN). This survives exec.
+pub fn ignore_signal(signal: c_int) {
+    unsafe { c::signal(signal, 1) };
+}
+
+/// Give a signal its default action back (SIG_DFL).
+pub fn default_signal(signal: c_int) {
+    unsafe { c::signal(signal, 0) };
+}
+
+// ---- Sessions and the terminal ----
+
+/// Start a new session with this process as its leader. The new session
+/// has no controlling terminal until its leader takes one (TIOCSCTTY, or by
+/// opening a terminal that is nobody's yet).
+pub fn setsid() -> io::Result<()> {
+    check(unsafe { c::setsid() }).map(|_| ())
+}
+
+/// Make the terminal open on `fd` the controlling terminal of our session.
+pub fn take_terminal(fd: &impl AsRawFd) -> io::Result<()> {
+    const TIOCSCTTY: c_ulong = 0x540E;
+    check(unsafe { c::ioctl(fd.as_raw_fd(), TIOCSCTTY, 0) }).map(|_| ())
+}
+
+/// Make the file descriptor `to` (0, 1 or 2, say) a copy of the file `from`.
+pub fn dup2(from: &impl AsRawFd, to: c_int) -> io::Result<()> {
+    check(unsafe { c::dup2(from.as_raw_fd(), to) }).map(|_| ())
+}
+
+/// Make the process group `group` the terminal's foreground group: the one
+/// that reads the keyboard and gets Ctrl-C.
+pub fn set_foreground(fd: c_int, group: i32) -> io::Result<()> {
+    check(unsafe { c::tcsetpgrp(fd, group) }).map(|_| ())
 }
