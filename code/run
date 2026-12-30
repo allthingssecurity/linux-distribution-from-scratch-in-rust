@@ -27,6 +27,12 @@ Chapter 2
   zombies     three ended programs wait in state Z until someone collects them
   signals     kill -9 1 and kill -QUIT 1 do nothing; kill -TERM 1 powers off
 END
+    cat <<'END'
+Chapter 3
+  tools       init's list runs ls, ps and a program that does not exist
+  links       /bin: one program, ghar, and a symbolic link for each tool
+  sizes       the tools as one program, and six of them as programs of their own
+END
 }
 
 if [ $# -eq 0 ]; then
@@ -55,6 +61,8 @@ KERNEL=kernel/$KERNEL_FILE # made by ./run kernel
 # each time); printk.console_no_auto_verbose=1 keeps it quiet then too.
 FIRST_WORDS="quiet printk.time=0 printk.console_no_auto_verbose=1 panic=-1"
 WORDS="rdinit=/sbin/init quiet printk.time=0 panic=-1"
+# The names of ghar's tools (as in os/src/tools.rs).
+TOOLS="cat dmesg echo grep hostname kill ls mkdir mount poweroff ps reboot rm sleep umount"
 VM=${GHAR_VM:-ghar} # the Linux VM on a Mac that builds the kernel
 
 # ---- ./run kernel ----
@@ -121,7 +129,11 @@ make_root() {
     cp -R root/etc/. build/root/etc/
     cp $GUEST/init build/root/sbin/init
     cp $GUEST/hello $GUEST/parent build/root/bin/
-    cp $GUEST/kill $GUEST/poweroff build/root/bin/
+    # The tools: one program, ghar, and a link to it for each tool's name.
+    cp $GUEST/ghar build/root/bin/ghar
+    for tool in $TOOLS; do
+        ln -s ghar build/root/bin/$tool
+    done
 }
 
 # The start list for this boot: one line per argument.

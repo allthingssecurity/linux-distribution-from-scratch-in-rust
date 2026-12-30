@@ -27,6 +27,7 @@ mod c {
         pub fn sigaddset(set: *mut SigSet, signal: c_int) -> c_int;
         pub fn sigprocmask(how: c_int, set: *const SigSet, old: *mut SigSet) -> c_int;
         pub fn sigwaitinfo(set: *const SigSet, info: *mut SigInfo) -> c_int;
+        pub fn umount(dir: *const c_char) -> c_int;
     }
 }
 
@@ -95,6 +96,12 @@ pub fn mount(source: &str, dir: &str, kind: &str, flags: c_ulong) -> io::Result<
     let (source, dir, kind) = (cstr(source), cstr(dir), cstr(kind));
     let answer = unsafe { c::mount(source.as_ptr(), dir.as_ptr(), kind.as_ptr(), flags, std::ptr::null()) };
     check(answer).map(|_| ())
+}
+
+/// Take away the file system mounted on `dir`.
+pub fn umount(dir: &str) -> io::Result<()> {
+    let dir = cstr(dir);
+    check(unsafe { c::umount(dir.as_ptr()) }).map(|_| ())
 }
 
 /// Give the machine a name (the kernel keeps it; /proc/sys/kernel/hostname shows it).
