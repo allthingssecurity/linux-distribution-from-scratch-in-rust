@@ -1,0 +1,16 @@
+[package]
+name = "ghar"
+version = "0.1.0"
+edition = "2024"
+description = "The programs of the ghar Linux distribution: everything after the kernel"
+
+# No dependencies: only Rust's standard library.
+[dependencies]
+
+# Small programs: optimise for size, one unit, stop at a panic, no symbols.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

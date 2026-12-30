@@ -1,0 +1,11 @@
+[package]
+name = "host"
+version = "0.1.0"
+edition = "2024"
+description = "The tools that run on your own computer: pack, drive and the rest"
+
+# No dependencies: only Rust's standard library.
+[dependencies]
+
+[profile.release]
+strip = true

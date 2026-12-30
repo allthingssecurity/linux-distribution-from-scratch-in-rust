@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# ./run              list the demos so far
+# ./run NAME         run one demo: what it does on your computer is shown as
+#                    `$ command` lines, then what the machine's console shows
+# ./run boot         start this chapter's machine and type into it yourself;
+#                    Ctrl-A then x stops it
+# ./run kernel       build the Linux kernel (on a Mac: in the Linux VM)
+# ./run lint         the book's checks: clippy on both crates, warnings are errors
+#
+# ARCH=x86_64 ./run NAME runs the same on a PC's processor (the appendix).
+# On a Mac the machine runs in QEMU with Apple's hypervisor (hvf); on Linux
+# with KVM when it can, else emulated. The demos write your home folder as
+# ~, and this folder as ~/ghar.
+set -e -o pipefail
+cd "$(dirname "$0")"
+
+# The demos so far, chapter by chapter: a name, and what it shows.
+demos() {
+    cat <<'END'
+Chapter 1
+  first-boot  our first /init prints one line and ends: the kernel stops
+  stays       an /init that prints its line and stays
+  boxes       the archive the kernel unpacks, entry by entry, and one header
+END
+}
+
+if [ $# -eq 0 ]; then
+    echo "The demos so far. Start one with: ./run NAME"
+    demos
+    exit 0
+fi
+
+# ---- The machine: which processor, kernel and console ----
+if [ -z "$ARCH" ]; then
+    ARCH=aarch64
+    [ "$(uname -s)" = Linux ] && ARCH=$(uname -m)
+fi
+case $ARCH in
+    aarch64 | arm64) ARCH=aarch64 KARCH=arm64 KERNEL_FILE=Image CONSOLE=ttyAMA0 ;;
+    x86_64) KARCH=x86_64 KERNEL_FILE=bzImage CONSOLE=ttyS0 ;;
+    *) echo "ARCH is aarch64 or x86_64, not $ARCH"; exit 1 ;;
+esac
+TARGET=$ARCH-unknown-linux-musl
+GUEST=os/target/$TARGET/release # our programs for the machine
+export PATH="$PWD/host/target/release:$PATH" # our tools for this computer
+KERNEL=kernel/$KERNEL_FILE # made by ./run kernel
+# The kernel command line, after console=: chapter 1's first boot, then
+# every boot from chapter 2 on. quiet: only the kernel's errors. At a
+# panic the kernel would print all it holds back (not in the same order
+# each time); printk.console_no_auto_verbose=1 keeps it quiet then too.
+FIRST_WORDS="quiet printk.time=0 printk.console_no_auto_verbose=1 panic=-1"
+VM=${GHAR_VM:-ghar} # the Linux VM on a Mac that builds the kernel
+
+# ---- ./run kernel ----
+if [ "$1" = kernel ]; then
+    if [ "$(uname -s)" = Linux ]; then
+        bash kernel/build-kernel.sh $KARCH
+        cp ~/ghar-build/$KARCH/arch/${KARCH/x86_64/x86}/boot/$KERNEL_FILE kernel/$KERNEL_FILE
+    else
+        if ! command -v limactl >/dev/null; then
+            echo "The kernel is built in a Linux VM. Install Lima first: brew install lima"
+            exit 1
+        fi
+        status=$(limactl list --format '{{.Status}}' "$VM" 2>/dev/null || true)
+        if [ -z "$status" ]; then
+            echo "There is no Linux VM called $VM yet. Make it with:"
+            echo "  limactl start --name $VM --cpus 4 --memory 4 --tty=false template:ubuntu-26.04"
+            exit 1
+        elif [ "$status" != Running ]; then
+            echo "The Linux VM $VM is not running. Start it with: limactl start $VM"
+            exit 1
+        fi
+        cross=""
+        [ $KARCH = x86_64 ] && cross=gcc-x86-64-linux-gnu
+        limactl shell "$VM" sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            build-essential flex bison bc libelf-dev libssl-dev $cross >/dev/null
+        limactl shell --workdir "$PWD" "$VM" bash kernel/build-kernel.sh $KARCH
+        limactl copy "$VM:ghar-build/$KARCH/arch/${KARCH/x86_64/x86}/boot/$KERNEL_FILE" kernel/$KERNEL_FILE
+    fi
+    echo "kernel: copied to kernel/$KERNEL_FILE"
+    exit 0
+fi
+
+# ---- ./run lint ----
+if [ "$1" = lint ]; then
+    (cd os && nice cargo clippy --release --quiet --target $TARGET -- -D warnings)
+    (cd host && nice cargo clippy --release --quiet -- -D warnings)
+    exit
+fi
+
+# ---- Building ----
+build() {
+    if ! (cd os && nice cargo build --release --quiet --target $TARGET); then
+        echo "The programs in os/ do not build: see the messages above."
+        echo "(Is the target there? rustup target add $TARGET)"
+        exit 1
+    fi
+    if ! (cd host && nice cargo build --release --quiet); then
+        echo "The tools in host/ do not build: see the messages above."
+        exit 1
+    fi
+    if [ ! -f "$KERNEL" ]; then
+        echo "There is no kernel at $KERNEL yet. Build it with: ./run kernel"
+        exit 1
+    fi
+}
+
+# ---- The machine's root folder, laid out in build/root ----
+
+# ---- Starting the machine ----
+# The QEMU command line, in the array QEMU, for the kernel command line $1.
+qemu_line() {
+    local accel=(-accel tcg)
+    if [ "$(uname -s)" = Darwin ] && [ $ARCH = aarch64 ]; then
+        accel=(-accel hvf -cpu host)
+    elif [ -w /dev/kvm ] && [ "$(uname -m)" = $ARCH ]; then
+        accel=(-accel kvm -cpu host)
+    elif [ $ARCH = aarch64 ]; then
+        accel=(-accel tcg -cpu max)
+    fi
+    if [ $ARCH = aarch64 ]; then
+        QEMU=(qemu-system-aarch64 -M virt)
+    else
+        QEMU=(qemu-system-x86_64 -M q35 -bios qboot.rom)
+    fi
+    QEMU+=("${accel[@]}" -m 512 -nographic -no-reboot -rtc base=2026-01-01T00:00:00,clock=vm)
+    QEMU+=(-kernel "$KERNEL" -append "console=$CONSOLE $1")
+}
+
+# Show a command (its words are the arguments) as you would type it,
+# folded into lines that end with \.
+show_folded() {
+    local line="\$" word
+    for word in "$@"; do
+        [[ $word == *" "* ]] && word="\"$word\""
+        if [ $((${#line} + ${#word})) -gt 66 ]; then
+            echo "$line \\"
+            line="   "
+        fi
+        line="$line $word"
+    done
+    echo "$line" | tidy
+}
+
+# Show the QEMU command line for the boxes in $1 and the kernel command
+# line $2.
+show_qemu() {
+    qemu_line "$2"
+    show_folded "${QEMU[@]}" -initrd "$1"
+}
+
+# Boot the machine with the boxes in $1 and the kernel command line $2,
+# and type into its console the script that comes on standard input (see
+# host/src/bin/drive.rs). Everything after them is added to QEMU's line.
+boot() {
+    local archive=$1 words=$2
+    shift 2
+    cat > build/console.drv
+    qemu_line "$words"
+    drive build/console.drv -- "${QEMU[@]}" -initrd "$archive" "$@" | tidy
+}
+
+# ---- What a demo shows ----
+# Show text with the home folder written as ~, and this folder as ~/ghar.
+tidy() {
+    sed -e "s|$PWD|~/ghar|g" -e "s|$HOME|~|g"
+}
+
+# Run one command on this computer the way you would type it, and show it
+# and what it prints.
+show() {
+    echo "\$ $*" | tidy
+    bash -c "$*" 2>&1 | tidy || true
+}
+
+# Like show, but nothing is shown (for setting things up).
+quietly() {
+    bash -c "$*" >/dev/null 2>&1 || true
+}
+
+# Print a line of explanation.
+say() {
+    echo "# $*"
+}
+
+if [ "$1" = boot ]; then
+    build
+    mkdir -p build
+    rm -rf build/root && mkdir -p build/root
+    cp $GUEST/init build/root/init
+    pack build/root build/root.cpio >/dev/null
+    qemu_line "quiet printk.time=0 panic=-1"
+    echo "Starting the machine. Ctrl-A then x stops it."
+    exec "${QEMU[@]}" -initrd build/root.cpio
+fi
+
+demo=$1
+if ! demos | grep "^  $demo " >/dev/null; then
+    echo "There is no demo called '$demo'. These are the demos:"
+    demos
+    exit 1
+fi
+build
+mkdir -p build
+source demos/$demo.sh

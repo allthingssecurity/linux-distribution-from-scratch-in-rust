@@ -1,0 +1,5 @@
+# What the builds make: never part of the code.
+target/
+build/
+kernel/Image
+kernel/bzImage

@@ -1,0 +1,11 @@
+# Build Linux programs, linked statically against musl, with the linker that
+# comes with Rust. `cargo build` here makes aarch64 programs; ./run picks the
+# target itself (ARCH=x86_64 ./run ... for x86-64).
+[build]
+target = "aarch64-unknown-linux-musl"
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
