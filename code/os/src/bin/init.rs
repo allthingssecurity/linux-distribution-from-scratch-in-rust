@@ -53,6 +53,8 @@ enum How {
     Wait,
     /// Start it and go on at once (the line ends with `&`).
     Background,
+    /// Start it, and start it again whenever it ends (`respawn` in front).
+    Respawn,
 }
 
 /// One line of /etc/start: the program with its words, and how to run it.
@@ -63,7 +65,8 @@ struct Line {
 }
 
 /// Read /etc/start: one program per line, started in order. `#` starts a
-/// comment; `&` at the end means "do not wait for it".
+/// comment; `&` at the end means "do not wait for it"; `respawn` in front
+/// means "start it again whenever it ends".
 fn read_start_list() -> Vec<Line> {
     let text = fs::read_to_string("/etc/start").unwrap_or_default();
     let mut list = Vec::new();
@@ -74,6 +77,10 @@ fn read_start_list() -> Vec<Line> {
         if words.last().is_some_and(|word| word == "&") {
             words.pop();
             how = How::Background;
+        }
+        if words.first().is_some_and(|word| word == "respawn") {
+            words.remove(0);
+            how = How::Respawn;
         }
         if !words.is_empty() {
             list.push(Line { words, how });
@@ -89,6 +96,7 @@ struct Init {
     next: usize,
     waiting_for: Option<i32>,
     running: Vec<(i32, Line)>,
+    restarts: Vec<Instant>,
 }
 
 impl Init {
@@ -134,6 +142,9 @@ impl Init {
                 Some(i) => {
                     let (_, line) = self.running.remove(i);
                     log(&format!("ENDED {} (pid {pid}), {how}", line.words[0]));
+                    if line.how == How::Respawn {
+                        self.respawn(line);
+                    }
                 }
                 None => log(&format!("ENDED pid {pid}, {how} (init did not start it)")),
             }
@@ -142,6 +153,22 @@ impl Init {
             }
         }
         self.start_more();
+    }
+
+    /// Start a respawn line again. If it keeps ending at once (5 times in
+    /// 10 seconds), wait first, so a broken program cannot keep the
+    /// machine busy starting it.
+    fn respawn(&mut self, line: Line) {
+        self.restarts.retain(|time| time.elapsed() < Duration::from_secs(10));
+        if self.restarts.len() >= 5 {
+            log(&format!("WAIT {} keeps ending; starting it again in 10 s", line.words[0]));
+            std::thread::sleep(Duration::from_secs(10));
+            self.restarts.clear();
+        }
+        self.restarts.push(Instant::now());
+        if let Some(pid) = self.start(&line) {
+            self.running.push((pid, line));
+        }
     }
 }
 
@@ -194,7 +221,13 @@ fn main() {
     // The signals init answers wait (blocked) until init asks for them.
     let signals = [SIGCHLD, SIGTERM, SIGINT];
     block_signals(&signals);
-    let mut init = Init { list: read_start_list(), next: 0, waiting_for: None, running: Vec::new() };
+    let mut init = Init {
+        list: read_start_list(),
+        next: 0,
+        waiting_for: None,
+        running: Vec::new(),
+        restarts: Vec::new(),
+    };
     init.start_more();
     loop {
         let (signal, sender) = wait_signal(&signals);

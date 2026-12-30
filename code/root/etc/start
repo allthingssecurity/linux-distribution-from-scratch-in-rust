@@ -1,4 +1,5 @@
 # /etc/start: the programs init starts, one per line, in this order.
 # init waits for each one to end before it starts the next, except
 # for a line that ends with &: then it goes on at once.
-hello
+# A line that starts with respawn: init starts it again whenever it ends.
+respawn sh

@@ -33,6 +33,13 @@ Chapter 3
   links       /bin: one program, ghar, and a symbolic link for each tool
   sizes       the tools as one program, and six of them as programs of their own
 END
+    cat <<'END'
+Chapter 4
+  shell       words and quotes, $HOME and $?, pipes, > >> <, a missing program
+  fd          ls -l /proc/self/fd > out: ls never opened out, yet writes to it
+  cd          cd in a second shell changes only that shell's folder
+  ctrl-c      sleep 3, then Ctrl-C (byte 3) while it runs
+END
 }
 
 if [ $# -eq 0 ]; then
@@ -134,6 +141,7 @@ make_root() {
     for tool in $TOOLS; do
         ln -s ghar build/root/bin/$tool
     done
+    cp $GUEST/sh build/root/bin/sh
 }
 
 # The start list for this boot: one line per argument.
