@@ -58,6 +58,12 @@ Chapter 7
   address     no address: unreachable; an address, and the Mac answers; twice: EEXIST
   route       the default route, added through 10.0.2.2
 END
+    cat <<'END'
+Chapter 8
+  dhcp        the four DHCP messages; the address, the route, the name server
+  dns         one question to the name server on the Mac, and its answer
+  fetch       HTTP/1.0 GET from the Mac's web server: a file, and a 404
+END
 }
 
 if [ $# -eq 0 ]; then

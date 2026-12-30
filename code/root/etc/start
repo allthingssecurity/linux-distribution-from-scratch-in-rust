@@ -4,4 +4,5 @@
 # A line that starts with respawn: init starts it again whenever it ends.
 devd --coldplug
 devd &
+net dhcp eth0
 respawn sh

@@ -4,16 +4,20 @@
 //!   net [-v] route GATEWAY IFACE      add the default route
 //!   net routes                        list the routing table
 //!   net connect ADDRESS:PORT          open a TCP connection, to test
+//!   net [-v] dhcp IFACE               all of the above, with what DHCP gives
+//!   net [-v] lookup NAME [SERVER[:PORT]]  ask a name server for NAME's address
+//!   net fetch URL                     fetch a file by HTTP, and print it
 //! -v prints every message sent and received.
 use ghar::netlink::{Netlink, interface_index};
 use ghar::sys::error_text;
 use std::io;
+use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
 /// What net understands.
 const USAGE: &str = "usage: net [-v] up IFACE | addr IFACE ADDRESS/BITS | route GATEWAY IFACE | routes
-           | connect ADDRESS:PORT";
+           | connect ADDRESS:PORT | dhcp IFACE | lookup NAME [SERVER[:PORT]] | fetch URL";
 
 /// Parse "10.0.2.15/24" into an address and a prefix length.
 fn parse_address(text: &str) -> io::Result<(Ipv4Addr, u8)> {
@@ -56,6 +60,56 @@ fn list_routes() -> io::Result<()> {
     Ok(())
 }
 
+/// Set the card up with DHCP: bring it (and lo) up, get a lease, give the
+/// card the address, add the default route, and write the name server
+/// into /etc/resolv.conf.
+fn dhcp(name: &str, verbose: bool) -> io::Result<()> {
+    let mut netlink = Netlink::open(false)?;
+    let index = interface_index(name)?;
+    netlink.link_up(interface_index("lo")?)?;
+    netlink.link_up(index)?;
+    let lease = ghar::dhcp::get_lease(name, verbose)?;
+    netlink.add_address(index, lease.address, lease.prefix)?;
+    let mut said = format!("net: {name} has {}/{} from DHCP", lease.address, lease.prefix);
+    if let Some(router) = lease.router {
+        netlink.add_default_route(index, router)?;
+        said += &format!(", default route via {router}");
+    }
+    if let Some(server) = lease.name_server {
+        std::fs::write("/etc/resolv.conf", format!("nameserver {server}\n"))?;
+        said += &format!(", name server {server}");
+    }
+    println!("{said}");
+    Ok(())
+}
+
+/// Look a name up: at SERVER[:PORT] if given, else at the name server in
+/// /etc/resolv.conf, port 53.
+fn lookup(name: &str, server: Option<&str>, verbose: bool) -> io::Result<()> {
+    let server: SocketAddr = match server {
+        Some(text) if text.contains(':') => {
+            text.parse().map_err(|_| io::Error::other("SERVER is ADDRESS:PORT"))?
+        }
+        Some(text) => SocketAddr::from((text.parse::<Ipv4Addr>().map_err(io::Error::other)?, 53)),
+        None => SocketAddr::from((ghar::dns::name_server()?, 53)),
+    };
+    let addresses = ghar::dns::lookup(name, server, verbose)?;
+    for address in &addresses {
+        println!("{name} is {address}");
+    }
+    if addresses.is_empty() {
+        println!("{name} has no IPv4 address");
+    }
+    Ok(())
+}
+
+/// Fetch a file by HTTP and print it, after its status.
+fn fetch(url: &str) -> io::Result<()> {
+    let (status, body) = ghar::http::get(url)?;
+    println!("net: status {status}, {} bytes:", body.len());
+    io::stdout().write_all(&body)
+}
+
 /// Do what the words ask. Gives a message for words that make no sense.
 fn run(words: &[&str], verbose: bool) -> io::Result<()> {
     match words {
@@ -76,6 +130,10 @@ fn run(words: &[&str], verbose: bool) -> io::Result<()> {
         }
         ["routes"] => list_routes()?,
         ["connect", target] => connect(target)?,
+        ["dhcp", name] => dhcp(name, verbose)?,
+        ["lookup", name] => lookup(name, None, verbose)?,
+        ["lookup", name, server] => lookup(name, Some(server), verbose)?,
+        ["fetch", url] => fetch(url)?,
         _ => return Err(io::Error::other(USAGE)),
     }
     Ok(())

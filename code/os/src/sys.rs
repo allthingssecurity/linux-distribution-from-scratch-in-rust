@@ -332,3 +332,20 @@ pub fn set_read_timeout(socket: &impl AsRawFd, ms: u64) -> io::Result<()> {
         unsafe { c::setsockopt(socket.as_raw_fd(), SOL_SOCKET, SO_RCVTIMEO, time.as_ptr().cast(), size) };
     check(answer).map(|_| ())
 }
+
+/// Tie a socket to one network interface: it sends and receives through
+/// that card only, even when the card has no address and there is no route.
+pub fn bind_to_device(socket: &impl AsRawFd, name: &str) -> io::Result<()> {
+    const SOL_SOCKET: c_int = 1;
+    const SO_BINDTODEVICE: c_int = 25;
+    let answer = unsafe {
+        c::setsockopt(
+            socket.as_raw_fd(),
+            SOL_SOCKET,
+            SO_BINDTODEVICE,
+            name.as_ptr().cast(),
+            name.len() as u32,
+        )
+    };
+    check(answer).map(|_| ())
+}
