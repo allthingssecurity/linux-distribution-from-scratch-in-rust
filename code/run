@@ -45,6 +45,13 @@ Chapter 5
   jobs        sleep in the background, cat | cat in front; Ctrl-C ends only cat
   stop        Ctrl-Z stops sleep; jobs lists it; fg wakes it; Ctrl-C ends it
 END
+    cat <<'END'
+Chapter 6
+  uevent      a disk plugged in and pulled out: the kernel's messages, raw
+  coldplug    devd started late asks every device to announce itself again
+  hotplug     devd links the new disk by its label; mount it, read a file
+  cable       the network card is there, but down
+END
 }
 
 if [ $# -eq 0 ]; then
@@ -147,12 +154,22 @@ make_root() {
         ln -s ghar build/root/bin/$tool
     done
     cp $GUEST/sh build/root/bin/sh
+    cp $GUEST/devd build/root/sbin/devd
+    mkdir -p build/root/mnt
 }
 
 # The start list for this boot: one line per argument.
 start_list() {
     printf '%s\n' "$@" > build/root/etc/start
 }
+
+# A small disk with an ext2 file system labelled "data", made from the
+# folder demos/data by our own mkdisk (chapter 11 shows how it works).
+make_data_disk() {
+    mkdisk demos/data build/data.img 4 --label data >/dev/null
+}
+# The disk, plugged in from the start (with "$@" of machine).
+DATA_DISK=(-drive if=none,id=data,file=build/data.img,format=raw -device virtio-blk-pci,drive=data,id=disk1)
 
 # ---- Starting the machine ----
 # The QEMU command line, in the array QEMU, for the kernel command line $1.
@@ -172,6 +189,11 @@ qemu_line() {
     fi
     QEMU+=("${accel[@]}" -m 512 -nographic -no-reboot -rtc base=2026-01-01T00:00:00,clock=vm)
     QEMU+=(-kernel "$KERNEL" -append "console=$CONSOLE $1")
+    # A network card with a fixed address, an empty PCIe slot to plug a disk
+    # into later, and QEMU's monitor on a socket, for plugging it in.
+    QEMU+=(-netdev user,id=net -device virtio-net-pci,netdev=net,mac=52:54:00:12:34:56)
+    QEMU+=(-device pcie-root-port,id=slot1,slot=1)
+    QEMU+=(-monitor unix:build/monitor.sock,server,nowait)
 }
 
 # Show a command (its words are the arguments) as you would type it,
@@ -204,7 +226,7 @@ boot() {
     shift 2
     cat > build/console.drv
     qemu_line "$words"
-    drive build/console.drv -- "${QEMU[@]}" -initrd "$archive" "$@" | tidy
+    drive -m build/monitor.sock build/console.drv -- "${QEMU[@]}" -initrd "$archive" "$@" | tidy
 }
 
 # Pack build/root into build/root.cpio and boot it with the usual kernel

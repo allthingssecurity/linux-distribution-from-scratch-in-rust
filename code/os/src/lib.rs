@@ -2,3 +2,4 @@
 //! that Rust's standard library does not offer.
 pub mod sys;
 pub mod tools;
+pub mod uevent;

@@ -1,0 +1,6 @@
+# /etc/devd.rules: who may use each device. A device whose name starts
+# with the pattern (before its *) gets this mode, owner and group.
+# NAME   MODE  OWNER  GROUP
+vd*      0660  root   disk
+ttyAMA*  0620  root   tty
+ttyS*    0620  root   tty

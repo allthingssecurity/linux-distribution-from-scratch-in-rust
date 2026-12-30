@@ -5,8 +5,10 @@
 //! so that `unsafe` stays in this file. The numbers are Linux's; they are
 //! the same on arm64 and x86-64.
 use std::ffi::{CString, c_char, c_int, c_ulong, c_void};
+use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
+use std::os::fd::FromRawFd;
 
 /// The C functions, declared the way musl declares them.
 mod c {
@@ -34,6 +36,9 @@ mod c {
         pub fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
         pub fn tcsetpgrp(fd: c_int, group: c_int) -> c_int;
         pub fn dup2(from: c_int, to: c_int) -> c_int;
+        pub fn socket(family: c_int, kind: c_int, protocol: c_int) -> c_int;
+        pub fn bind(fd: c_int, address: *const c_void, length: u32) -> c_int;
+        pub fn setsockopt(fd: c_int, level: c_int, name: c_int, value: *const c_void, length: u32) -> c_int;
     }
 }
 
@@ -286,4 +291,44 @@ pub fn dup2(from: &impl AsRawFd, to: c_int) -> io::Result<()> {
 /// that reads the keyboard and gets Ctrl-C.
 pub fn set_foreground(fd: c_int, group: i32) -> io::Result<()> {
     check(unsafe { c::tcsetpgrp(fd, group) }).map(|_| ())
+}
+
+// ---- Netlink sockets: messages to and from the kernel ----
+
+pub const AF_NETLINK: c_int = 16;
+pub const NETLINK_ROUTE: c_int = 0;
+pub const NETLINK_KOBJECT_UEVENT: c_int = 15;
+
+/// struct sockaddr_nl: the address of a netlink socket.
+#[repr(C)]
+#[allow(dead_code)] // only the kernel reads them
+struct NetlinkAddress {
+    family: u16,
+    pad: u16,
+    pid: u32,
+    groups: u32,
+}
+
+/// Open a netlink socket for `protocol`, joined to the message `groups`
+/// (a bit mask; 0 for none). It is read and written like a file.
+pub fn netlink_socket(protocol: c_int, groups: u32) -> io::Result<File> {
+    const SOCK_RAW: c_int = 3;
+    const SOCK_CLOEXEC: c_int = 0o2000000;
+    let fd = check(unsafe { c::socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, protocol) })?;
+    let socket = unsafe { File::from_raw_fd(fd) };
+    let address = NetlinkAddress { family: AF_NETLINK as u16, pad: 0, pid: 0, groups };
+    let size = std::mem::size_of::<NetlinkAddress>() as u32;
+    check(unsafe { c::bind(fd, (&raw const address).cast(), size) })?;
+    Ok(socket)
+}
+
+/// Make reads on a socket give up after `ms` milliseconds (EAGAIN).
+pub fn set_read_timeout(socket: &impl AsRawFd, ms: u64) -> io::Result<()> {
+    const SOL_SOCKET: c_int = 1;
+    const SO_RCVTIMEO: c_int = 20;
+    let time: [i64; 2] = [(ms / 1000) as i64, (ms % 1000 * 1000) as i64]; // seconds, microseconds
+    let size = std::mem::size_of_val(&time) as u32;
+    let answer =
+        unsafe { c::setsockopt(socket.as_raw_fd(), SOL_SOCKET, SO_RCVTIMEO, time.as_ptr().cast(), size) };
+    check(answer).map(|_| ())
 }
