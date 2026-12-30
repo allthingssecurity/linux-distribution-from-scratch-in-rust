@@ -475,7 +475,7 @@ fn read_command(last_status: i32) -> String {
 }
 
 /// Start here: read a line, split it, start it, and wait; for ever.
-fn main() {
+pub fn main() {
     let mut shell = Shell { last_status: 0, jobs: Vec::new() };
     shell.share_terminal();
     loop {

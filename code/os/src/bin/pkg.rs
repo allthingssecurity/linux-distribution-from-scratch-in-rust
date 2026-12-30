@@ -138,7 +138,7 @@ fn list() -> Result<(), String> {
 }
 
 /// Start here: run the command given, and print its error if it fails.
-fn main() {
+pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match words[..] {

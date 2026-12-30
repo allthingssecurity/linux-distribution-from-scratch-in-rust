@@ -140,7 +140,7 @@ fn run(words: &[&str], verbose: bool) -> io::Result<()> {
 }
 
 /// Start here: run the command given, and print its error if it fails.
-fn main() {
+pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let verbose = args.first().is_some_and(|a| a == "-v");
     let words: Vec<&str> = args.iter().skip(verbose as usize).map(String::as_str).collect();

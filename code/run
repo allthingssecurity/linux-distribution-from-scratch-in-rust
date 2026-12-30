@@ -6,6 +6,7 @@
 #                    Ctrl-A then x stops it
 # ./run kernel       build the Linux kernel (on a Mac: in the Linux VM)
 # ./run lint         the book's checks: clippy on both crates, warnings are errors
+# ./run time NAME    boot many times and give the times (see ./run)
 #
 # ARCH=x86_64 ./run NAME runs the same on a PC's processor (the appendix).
 # On a Mac the machine runs in QEMU with Apple's hypervisor (hvf); on Linux
@@ -77,6 +78,16 @@ Chapter 10
   install     pkg update, install greet, run it, remove it
   tamper      one byte changed on the Mac: pkg refuses the package, then the index
 END
+    cat <<'END'
+Chapter 11
+  disk        mkdisk writes the root folder to an ext2 disk; a file survives power off
+  fold        six programs folded into ghar: the sizes before and after
+Boot times, QEMU start to the login prompt, 20 boots: ./run time NAME
+    initramfs   the system of this chapter: one ghar, in an initramfs, quiet
+    full-log    the same, with every kernel message printed (no quiet)
+    separate    the same, with the six programs as files of their own
+    disk        the same, with / on the ext2 disk instead of an initramfs
+END
 }
 
 if [ $# -eq 0 ]; then
@@ -105,6 +116,9 @@ KERNEL=kernel/$KERNEL_FILE # made by ./run kernel
 # each time); printk.console_no_auto_verbose=1 keeps it quiet then too.
 FIRST_WORDS="quiet printk.time=0 printk.console_no_auto_verbose=1 panic=-1"
 WORDS="rdinit=/sbin/init quiet printk.time=0 panic=-1"
+# With / on a disk: no initramfs, and the kernel mounts /dev/vda itself.
+DISK_WORDS="root=/dev/vda rw rootfstype=ext2 quiet printk.time=0 panic=-1"
+ROOT_DISK=(-drive if=none,id=root,file=build/disk.img,format=raw -device virtio-blk-pci,drive=root)
 # The names of ghar's tools (as in os/src/tools.rs).
 TOOLS="cat dmesg echo grep hostname kill ls mkdir mount poweroff ps reboot rm sleep umount"
 TOOLS="$TOOLS id sha512sum"
@@ -172,26 +186,36 @@ make_root() {
     chmod 1777 build/root/tmp
     chmod 700 build/root/root
     cp -R root/etc/. build/root/etc/
-    cp $GUEST/init build/root/sbin/init
     cp $GUEST/hello $GUEST/parent build/root/bin/
     # The tools: one program, ghar, and a link to it for each tool's name.
     cp $GUEST/ghar build/root/bin/ghar
     for tool in $TOOLS; do
         ln -s ghar build/root/bin/$tool
     done
-    cp $GUEST/sh build/root/bin/sh
-    cp $GUEST/devd build/root/sbin/devd
     mkdir -p build/root/mnt
-    cp $GUEST/net build/root/sbin/net
     # The users' files: /etc/shadow may be read by root only. asha's home
     # folder is hers (pack --owner, in machine below).
-    cp $GUEST/getty build/root/sbin/getty
     chmod 600 build/root/etc/shadow
     mkdir -p build/root/home/asha
     # The package manager, and the public key of the repository it trusts.
-    cp $GUEST/pkg build/root/bin/pkg
     [ -f build/keys/key.sec ] || pkgtool keygen build/keys >/dev/null
     cp build/keys/key.pub build/root/etc/pkg/key.pub
+    # Every program is ghar now: a link for each one's name.
+    for name in init getty devd net; do
+        ln -s ../bin/ghar build/root/sbin/$name
+    done
+    ln -s ghar build/root/bin/sh
+    ln -s ghar build/root/bin/pkg
+}
+
+# For ./run time separate: the programs as they were in chapter 10, each
+# a file of its own, in place of the links to ghar.
+separate_programs() {
+    local name
+    for name in sbin/init sbin/getty sbin/devd sbin/net bin/sh bin/pkg; do
+        rm build/root/$name
+        cp $GUEST/$(basename $name) build/root/$name
+    done
 }
 
 # The start list for this boot: one line per argument.
@@ -306,7 +330,9 @@ boot() {
     shift 2
     cat > build/console.drv
     qemu_line "$words"
-    drive -m build/monitor.sock build/console.drv -- "${QEMU[@]}" -initrd "$archive" "$@" | tidy
+    # With no archive (""), the kernel finds its root elsewhere: on a disk.
+    [ -n "$archive" ] && QEMU+=(-initrd "$archive")
+    drive -m build/monitor.sock build/console.drv -- "${QEMU[@]}" "$@" | tidy
 }
 
 # Pack build/root into build/root.cpio and boot it with the usual kernel
@@ -314,6 +340,16 @@ boot() {
 machine() {
     pack build/root build/root.cpio --owner home/asha:1000:1000 >/dev/null
     boot build/root.cpio "$WORDS" "$@"
+}
+
+# Write build/root to an ext2 disk image, build/disk.img, of 16 MiB.
+make_disk() {
+    mkdisk build/root build/disk.img 16 --label ghar --owner home/asha:1000:1000
+}
+
+# Boot with / on build/disk.img; the console script comes on standard input.
+disk_machine() {
+    boot "" "$DISK_WORDS" "${ROOT_DISK[@]}"
 }
 
 # ---- What a demo shows ----
@@ -347,6 +383,35 @@ if [ "$1" = boot ]; then
     qemu_line "$WORDS"
     echo "Starting the machine. Ctrl-A then x stops it."
     exec "${QEMU[@]}" -initrd build/root.cpio
+fi
+
+# ---- ./run time NAME ----
+if [ "$1" = time ]; then
+    if ! demos | grep "^    $2 " >/dev/null; then
+        echo "There are these times to take:"
+        demos | sed -n '/^Boot times/,$p'
+        exit 1
+    fi
+    build
+    mkdir -p build
+    make_root
+    words=$WORDS
+    case $2 in
+        full-log) words=${WORDS/quiet /} ;;
+        separate) separate_programs ;;
+    esac
+    pack build/root build/root.cpio --owner home/asha:1000:1000 >/dev/null
+    qemu_line "$words"
+    QEMU+=(-initrd build/root.cpio)
+    if [ "$2" = disk ]; then
+        make_disk >/dev/null
+        qemu_line "$DISK_WORDS"
+        QEMU+=("${ROOT_DISK[@]}")
+    fi
+    show_folded stamp login: 20 -- "${QEMU[@]}"
+    stamp login: 20 -- "${QEMU[@]}"
+    say "times on this computer; yours will differ"
+    exit
 fi
 
 demo=$1

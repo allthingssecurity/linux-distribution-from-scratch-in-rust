@@ -156,8 +156,9 @@ fn next_message(socket: &mut fs::File, buffer: &mut [u8]) -> Option<usize> {
 /// the messages that come.
 fn coldplug(socket: &mut fs::File, buffer: &mut [u8], rules: &[Rule]) {
     let asked = ask_again(Path::new("/sys/devices"));
-    // The messages come at once; a second with none means they are all here.
-    let _ = set_read_timeout(socket, 1000);
+    // The kernel sent each message before our write returned: they are
+    // all waiting in the socket. 10 ms with none means we have them all.
+    let _ = set_read_timeout(socket, 10);
     let mut handled = 0;
     while let Some(n) = next_message(socket, buffer) {
         handle(&uevent::parse(&buffer[..n]), rules);
@@ -168,7 +169,7 @@ fn coldplug(socket: &mut fs::File, buffer: &mut [u8], rules: &[Rule]) {
 
 /// Start here: --raw shows the kernel's messages as they come, --coldplug
 /// asks for the old ones again, and with no option devd listens for ever.
-fn main() {
+pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut socket = match netlink_socket(NETLINK_KOBJECT_UEVENT, KERNEL_GROUP) {
         Ok(socket) => socket,

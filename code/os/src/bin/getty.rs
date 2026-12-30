@@ -90,7 +90,7 @@ fn start_shell(user: &User) -> ! {
 
 /// Start here: ask for a name and a password until they match, then
 /// start the user's shell.
-fn main() {
+pub fn main() {
     let hostname = fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let hostname = hostname.trim();
     println!("\nWelcome to ghar.\n");

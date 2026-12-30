@@ -245,7 +245,7 @@ fn shutdown(how: i32, sender: i32) -> ! {
 
 /// Start here: mount, name the machine, start the list, then wait for
 /// signals and handle each one, for ever.
-fn main() {
+pub fn main() {
     if std::process::id() != 1 {
         eprintln!("init: I must be process 1");
         std::process::exit(1);
