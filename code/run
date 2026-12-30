@@ -19,8 +19,13 @@ demos() {
     cat <<'END'
 Chapter 1
   first-boot  our first /init prints one line and ends: the kernel stops
-  stays       an /init that prints its line and stays
   boxes       the archive the kernel unpacks, entry by entry, and one header
+END
+    cat <<'END'
+Chapter 2
+  mounts      init mounts /proc and the rest, names the machine, powers off
+  zombies     three ended programs wait in state Z until someone collects them
+  signals     kill -9 1 and kill -QUIT 1 do nothing; kill -TERM 1 powers off
 END
 }
 
@@ -49,6 +54,7 @@ KERNEL=kernel/$KERNEL_FILE # made by ./run kernel
 # panic the kernel would print all it holds back (not in the same order
 # each time); printk.console_no_auto_verbose=1 keeps it quiet then too.
 FIRST_WORDS="quiet printk.time=0 printk.console_no_auto_verbose=1 panic=-1"
+WORDS="rdinit=/sbin/init quiet printk.time=0 panic=-1"
 VM=${GHAR_VM:-ghar} # the Linux VM on a Mac that builds the kernel
 
 # ---- ./run kernel ----
@@ -106,6 +112,22 @@ build() {
 }
 
 # ---- The machine's root folder, laid out in build/root ----
+# Every program so far, and the files of root/ (they go in /etc).
+make_root() {
+    rm -rf build/root
+    mkdir -p build/root/{bin,sbin,etc,dev,proc,sys,run,tmp,root}
+    chmod 1777 build/root/tmp
+    chmod 700 build/root/root
+    cp -R root/etc/. build/root/etc/
+    cp $GUEST/init build/root/sbin/init
+    cp $GUEST/hello $GUEST/parent build/root/bin/
+    cp $GUEST/kill $GUEST/poweroff build/root/bin/
+}
+
+# The start list for this boot: one line per argument.
+start_list() {
+    printf '%s\n' "$@" > build/root/etc/start
+}
 
 # ---- Starting the machine ----
 # The QEMU command line, in the array QEMU, for the kernel command line $1.
@@ -160,6 +182,13 @@ boot() {
     drive build/console.drv -- "${QEMU[@]}" -initrd "$archive" "$@" | tidy
 }
 
+# Pack build/root into build/root.cpio and boot it with the usual kernel
+# command line; the console script comes on standard input.
+machine() {
+    pack build/root build/root.cpio >/dev/null
+    boot build/root.cpio "$WORDS" "$@"
+}
+
 # ---- What a demo shows ----
 # Show text with the home folder written as ~, and this folder as ~/ghar.
 tidy() {
@@ -186,10 +215,9 @@ say() {
 if [ "$1" = boot ]; then
     build
     mkdir -p build
-    rm -rf build/root && mkdir -p build/root
-    cp $GUEST/init build/root/init
+    make_root
     pack build/root build/root.cpio >/dev/null
-    qemu_line "quiet printk.time=0 panic=-1"
+    qemu_line "$WORDS"
     echo "Starting the machine. Ctrl-A then x stops it."
     exec "${QEMU[@]}" -initrd build/root.cpio
 fi
