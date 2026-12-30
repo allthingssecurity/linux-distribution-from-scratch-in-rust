@@ -70,6 +70,13 @@ Chapter 9
   sha512sum   the same SHA-512 on the machine and on the Mac
   login       a wrong password; asha logs in, cannot read /etc/shadow or power off
 END
+    cat <<'END'
+Chapter 10
+  ed25519     our Ed25519: RFC 8032's test values, and the same signature as OpenSSL
+  publish     on the Mac: a key, the package greet, the signed index
+  install     pkg update, install greet, run it, remove it
+  tamper      one byte changed on the Mac: pkg refuses the package, then the index
+END
 }
 
 if [ $# -eq 0 ]; then
@@ -181,6 +188,10 @@ make_root() {
     cp $GUEST/getty build/root/sbin/getty
     chmod 600 build/root/etc/shadow
     mkdir -p build/root/home/asha
+    # The package manager, and the public key of the repository it trusts.
+    cp $GUEST/pkg build/root/bin/pkg
+    [ -f build/keys/key.sec ] || pkgtool keygen build/keys >/dev/null
+    cp build/keys/key.pub build/root/etc/pkg/key.pub
 }
 
 # The start list for this boot: one line per argument.
@@ -199,9 +210,10 @@ DATA_DISK=(-drive if=none,id=data,file=build/data.img,format=raw -device virtio-
 # The web server on this computer (host/src/bin/serve.rs), for the demos
 # that talk to it: the machine reaches it as 10.0.2.2:8070. Its log goes
 # to build/serve.log.
+# It serves demos/www, or the folder given.
 PORT=8070
 start_server() {
-    serve demos/www $PORT > build/serve.log 2>&1 &
+    serve "${1:-demos/www}" $PORT > build/serve.log 2>&1 &
     SERVER=$!
     trap 'kill $SERVER 2>/dev/null' EXIT
     sleep 0.2
@@ -225,6 +237,18 @@ find_openssl() {
     done
     say "no OpenSSL here knows passwd -6: brew install openssl, then try again"
     return 1
+}
+
+# The package repository in build/repo, made as a publisher would: a key
+# (made once, in build/keys), the package greet, and the signed index.
+make_repo() {
+    [ -f build/keys/key.sec ] || pkgtool keygen build/keys >/dev/null
+    rm -rf build/greet build/repo
+    mkdir -p build/greet/usr/bin build/greet/usr/share/doc/greet
+    cp $GUEST/greet build/greet/usr/bin/greet
+    cp demos/greet/README build/greet/usr/share/doc/greet/README
+    pkgtool build greet 1.0 build/greet build/repo >/dev/null
+    pkgtool index build/repo build/keys/key.sec >/dev/null
 }
 
 # ---- Starting the machine ----
