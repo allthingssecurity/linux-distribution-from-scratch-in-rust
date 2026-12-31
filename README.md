@@ -2,6 +2,8 @@
 
 The code of the book by Shashank Mohan Jain. The distribution is called `ghar`, the Hindi word for *home*. It runs on the Linux kernel as kernel.org releases it, and every program after the kernel is written in Rust, one more part per chapter: the first program the kernel starts (init, process 1), which mounts the system's folders, collects ended programs and powers the machine off; the core tools in one program (`ls`, `cat`, `ps`, `mount` and more); a shell with pipes and redirection; terminals, Ctrl-C and background jobs; a device manager that hears the kernel announce new hardware; network setup through rtnetlink; a DHCP client, a DNS query and an HTTP fetch; accounts, SHA-512-crypt passwords and a login; a package manager that checks Ed25519 signatures; and a disk image in our own ext2 writer, with the boot time measured and cut.
 
+The book is at https://leanpub.com/linuxdistributionfromscratchinrust.
+
 Everything uses Rust's standard library only (no crates). The few C library functions the standard library lacks are declared by hand in one file, `os/src/sys.rs`. The programs are built as static Linux programs (the musl targets, linked with the `rust-lld` that comes with Rust), packed by our own tools on your computer, and booted in QEMU.
 
 ## Start
